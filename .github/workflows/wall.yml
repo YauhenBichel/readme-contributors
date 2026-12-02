@@ -144,7 +144,7 @@ jobs:
 
       # Must include fill.py from #81 (private-repo 403 skip). v1.9.1's
       # workflow still called v1.7.0 here, which crashed private callers.
-      - uses: YauhenBichel/readme-contributors@9c74615cb01747e813f60b98934c56d106751ded # includes #81
+      - uses: YauhenBichel/readme-contributors@45d4eb5450223284beba1095f47fc4167a2c38b9 # includes #81
         with:
           token: ${{ github.token }}
           readme: ${{ inputs.readme }}
