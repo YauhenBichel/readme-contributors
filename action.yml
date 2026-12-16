@@ -59,7 +59,9 @@ inputs:
       Optional line under the wall. Empty (default) writes none. auto
       writes one sentence that names the repository or people when a
       model key is set. A still-valid line is reused (no second call)
-      when the people list is unchanged. Generic filler is dropped.
+      when the people list is unchanged. Generic filler and lines that
+      name someone not on the wall are dropped. With no key, a failed
+      call or a dropped line, auto writes "N people on <repo>." instead.
       Any other value is used as-is.
     required: false
     default: ""

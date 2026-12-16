@@ -1424,6 +1424,50 @@ def caption_needles(people: list[dict[str, str]], repo: str) -> set[str]:
     return {item for item in found if item}
 
 
+_MENTION = re.compile(r"(?<![\w.])@([A-Za-z0-9](?:[A-Za-z0-9-]{0,38}))")
+_PROFILE = re.compile(r"github\.com/([A-Za-z0-9](?:[A-Za-z0-9-]{0,38}))", re.I)
+_CAP_PAIR = re.compile(r"\b([A-Z][a-z]+)\s+([A-Z][a-z]+)\b")
+
+
+def invents_people(line: str, people: list[dict[str, str]], repo: str = "") -> bool:
+    """True when the line names a login or full name that is not on the wall.
+
+    Checks @mentions, github.com/<login> links and two capitalised words in a
+    row ("Jane Doe"), which is how a model writes a full name. Anything that
+    does not match a wall login, a wall name or the repository counts.
+    """
+    text = line or ""
+    logins = people_logins(people)
+    known = caption_needles(people, repo)
+    raw = (repo or "").strip().lower()
+    owner = raw.split("/", 1)[0] if "/" in raw else ""
+    for handle in _MENTION.findall(text) + _PROFILE.findall(text):
+        low = handle.lower()
+        if low not in logins and low != owner:
+            return True
+    names = " ".join(
+        str(person.get("name") or "").lower() for person in people
+    )
+    for first, second in _CAP_PAIR.findall(text):
+        pair = f"{first} {second}".lower()
+        if pair in names:
+            continue
+        if first.lower() in known and second.lower() in known:
+            continue
+        return True
+    return False
+
+
+def fallback_caption(people: list[dict[str, str]], repo: str = "") -> str:
+    """The stdlib line: a headcount and the project, no model involved."""
+    count = len(people)
+    if not count:
+        return ""
+    who = "1 person" if count == 1 else f"{count} people"
+    project = _project_name(repo) or "this wall"
+    return f"{who} on {project}."
+
+
 def caption_is_specific(
     line: str, people: list[dict[str, str]], repo: str
 ) -> bool:
@@ -1434,6 +1478,8 @@ def caption_is_specific(
         return False
     low = text.lower()
     if any(stock in low for stock in _STOCK_CAPTION):
+        return False
+    if invents_people(text, people, repo):
         return False
     needles = caption_needles(people, repo)
     if not needles:
@@ -1502,7 +1548,12 @@ def resolve_caption(
             if caption_is_specific(line, people, repo):
                 print("caption reused", file=sys.stderr)
                 return line
-    return ask_caption(people, repo)
+    line = ask_caption(people, repo)
+    if line:
+        return line
+    line = fallback_caption(people, repo)
+    print(f"caption fallback: {line}", file=sys.stderr)
+    return line
 
 
 def ask_caption(people: list[dict[str, str]], repo: str = "") -> str:
