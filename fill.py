@@ -320,6 +320,63 @@ def merged_pr_people(rows: object) -> list[dict[str, str]]:
     return extras
 
 
+_TITLE_STOP = frozenset(
+    {
+        "a", "an", "and", "the", "for", "from", "with", "this", "that",
+        "into", "onto", "chore", "docs", "doc", "feat", "fix", "ci", "test",
+        "tests", "merge", "merged", "pr", "pull", "request", "add", "added",
+        "update", "updated", "bump", "deps", "readme",
+    }
+)
+_TYPE_PREFIX = re.compile(
+    r"^(?:feat|fix|docs?|chore|test|tests|build|ci|refactor|perf|"
+    r"style|revert|bump)(?:\([^)]*\))?!?:\s*",
+    re.I,
+)
+RECENT_TITLES = 5
+
+
+def merged_pr_titles(rows: object, limit: int = RECENT_TITLES) -> list[str]:
+    """Newest merged pull request titles by people, cleaned and G-rated.
+
+    Bot pull requests (dependency bumps, README refreshes) are left out so the
+    caption talks about work people did.
+    """
+    found: list[tuple[str, str]] = []
+    if not isinstance(rows, list):
+        return []
+    for row in rows:
+        if not isinstance(row, dict) or not row.get("merged_at"):
+            continue
+        user = row.get("user")
+        if isinstance(user, dict):
+            login = str(user.get("login") or "")
+            if not is_human_login(login, str(user.get("type") or "")):
+                continue
+        title = " ".join(str(row.get("title") or "").split())
+        title = _TYPE_PREFIX.sub("", title).strip()
+        if len(title) < 4 or len(title) > 90 or not _is_grated(title):
+            continue
+        found.append((str(row["merged_at"]), title))
+    found.sort(key=lambda item: item[0], reverse=True)
+    titles: list[str] = []
+    for _when, title in found:
+        if title.lower() not in {seen.lower() for seen in titles}:
+            titles.append(title)
+        if len(titles) >= limit:
+            break
+    return titles
+
+
+def title_hint(title: str) -> str:
+    """First specific word of a title, for the stdlib caption."""
+    for word in re.findall(r"[a-z0-9]{4,}", (title or "").lower()):
+        if word in _TITLE_STOP or not _is_grated(word):
+            continue
+        return word
+    return ""
+
+
 def _person_from_login(login: str, token: str, kind: str = "") -> dict[str, str] | None:
     if not is_human_login(login, kind):
         return None
@@ -371,7 +428,7 @@ def _append_resolved(
 
 
 def list_merged_pr_authors(
-    repo: str, token: str, limit: int
+    repo: str, token: str, limit: int, rows_seen: list[object] | None = None
 ) -> list[dict[str, str]]:
     extras: list[dict[str, str]] = []
     seen: set[str] = set()
@@ -395,6 +452,8 @@ def list_merged_pr_authors(
                 file=sys.stderr,
             )
             break
+        if rows_seen is not None and isinstance(rows, list):
+            rows_seen.extend(rows)
         batch = merged_pr_people(rows)
         extras.extend(batch)
         for extra in batch:
@@ -408,8 +467,14 @@ def list_merged_pr_authors(
 
 
 def list_people(
-    repo: str, token: str, limit: int = 100, exclude: str = ""
+    repo: str,
+    token: str,
+    limit: int = 100,
+    exclude: str = "",
+    recent: list[str] | None = None,
 ) -> list[dict[str, str]]:
+    """People on the wall. Pass ``recent`` to also collect the newest merged
+    pull request titles from the same pull request pages (no extra calls)."""
     blocked = parse_exclude(exclude)
     people: list[dict[str, str]] = []
     page = 1
@@ -440,7 +505,10 @@ def list_people(
         os.environ.get("GITHUB_ACTOR", ""),
         load_event(),
     )
-    extras.extend(list_merged_pr_authors(repo, token, limit))
+    rows_seen: list[object] = []
+    extras.extend(list_merged_pr_authors(repo, token, limit, rows_seen))
+    if recent is not None:
+        recent.extend(merged_pr_titles(rows_seen))
     return _append_resolved(people, extras, token, limit, exclude)
 
 
@@ -1429,16 +1497,24 @@ _PROFILE = re.compile(r"github\.com/([A-Za-z0-9](?:[A-Za-z0-9-]{0,38}))", re.I)
 _CAP_PAIR = re.compile(r"\b([A-Z][a-z]+)\s+([A-Z][a-z]+)\b")
 
 
-def invents_people(line: str, people: list[dict[str, str]], repo: str = "") -> bool:
+def invents_people(
+    line: str,
+    people: list[dict[str, str]],
+    repo: str = "",
+    titles: list[str] | None = None,
+) -> bool:
     """True when the line names a login or full name that is not on the wall.
 
     Checks @mentions, github.com/<login> links and two capitalised words in a
     row ("Jane Doe"), which is how a model writes a full name. Anything that
-    does not match a wall login, a wall name or the repository counts.
+    does not match a wall login, a wall name, the repository or a word of a
+    merged pull request title counts.
     """
     text = line or ""
     logins = people_logins(people)
     known = caption_needles(people, repo)
+    for title in titles or []:
+        known.update(re.findall(r"[a-z0-9]+", title.lower()))
     raw = (repo or "").strip().lower()
     owner = raw.split("/", 1)[0] if "/" in raw else ""
     for handle in _MENTION.findall(text) + _PROFILE.findall(text):
@@ -1458,18 +1534,31 @@ def invents_people(line: str, people: list[dict[str, str]], repo: str = "") -> b
     return False
 
 
-def fallback_caption(people: list[dict[str, str]], repo: str = "") -> str:
-    """The stdlib line: a headcount and the project, no model involved."""
+def fallback_caption(
+    people: list[dict[str, str]], repo: str = "", titles: list[str] | None = None
+) -> str:
+    """The stdlib line: a headcount and the project, no model involved.
+
+    With merged pull request titles, it adds the first specific word of the
+    newest one: "3 people on demo; latest work: caption."
+    """
     count = len(people)
     if not count:
         return ""
     who = "1 person" if count == 1 else f"{count} people"
     project = _project_name(repo) or "this wall"
+    for title in titles or []:
+        word = title_hint(title)
+        if word:
+            return f"{who} on {project}; latest work: {word}."
     return f"{who} on {project}."
 
 
 def caption_is_specific(
-    line: str, people: list[dict[str, str]], repo: str
+    line: str,
+    people: list[dict[str, str]],
+    repo: str,
+    titles: list[str] | None = None,
 ) -> bool:
     text = (line or "").strip()
     if not _is_grated(text):
@@ -1479,7 +1568,7 @@ def caption_is_specific(
     low = text.lower()
     if any(stock in low for stock in _STOCK_CAPTION):
         return False
-    if invents_people(text, people, repo):
+    if invents_people(text, people, repo, titles):
         return False
     needles = caption_needles(people, repo)
     if not needles:
@@ -1534,7 +1623,10 @@ def roster_matches(people: list[dict[str, str]], block: str) -> bool:
 
 
 def resolve_caption(
-    people: list[dict[str, str]], repo: str, readme: str = ""
+    people: list[dict[str, str]],
+    repo: str,
+    readme: str = "",
+    titles: list[str] | None = None,
 ) -> str:
     wanted = os.environ.get("CAPTION", "").strip()
     if wanted.lower() != "auto":
@@ -1545,18 +1637,35 @@ def resolve_caption(
         block = marked_block(readme)
         if roster_matches(people, block):
             line = existing_caption(block)
-            if caption_is_specific(line, people, repo):
+            if caption_is_specific(line, people, repo, titles):
                 print("caption reused", file=sys.stderr)
                 return line
-    line = ask_caption(people, repo)
+    line = ask_caption(people, repo, titles)
     if line:
         return line
-    line = fallback_caption(people, repo)
+    line = fallback_caption(people, repo, titles)
     print(f"caption fallback: {line}", file=sys.stderr)
     return line
 
 
-def ask_caption(people: list[dict[str, str]], repo: str = "") -> str:
+# Double quotes only: an apostrophe ("Alice's") is not a quotation mark.
+_QUOTED = re.compile(r"[\"\u201c]([^\"\u201d]{4,})[\"\u201d]")
+
+
+def quotes_unknown_title(line: str, titles: list[str] | None) -> bool:
+    """True when the line quotes work that is not one of the real titles."""
+    known = " | ".join(titles or []).lower()
+    for quoted in _QUOTED.findall(line or ""):
+        if quoted.strip().lower() not in known:
+            return True
+    return False
+
+
+def ask_caption(
+    people: list[dict[str, str]],
+    repo: str = "",
+    titles: list[str] | None = None,
+) -> str:
     wanted = os.environ.get("CAPTION", "").strip()
     if wanted.lower() != "auto":
         return wanted
@@ -1579,7 +1688,9 @@ def ask_caption(people: list[dict[str, str]], repo: str = "") -> str:
         "repository's contributors wall. "
         'Reply with JSON only: {"caption": "<one sentence>"}. '
         "Name the project. You may name people from the list. "
-        "Never invent names or facts. Do not write stock lines about "
+        "If recent_work is given, you may mention one item from it in a few "
+        "of its own words. Never invent work, names or facts. "
+        "Do not write stock lines about "
         "showcasing dedicated individuals. No slurs, no adult content."
     )
     request = {
@@ -1607,6 +1718,7 @@ def ask_caption(people: list[dict[str, str]], repo: str = "") -> str:
                                 "project": project,
                                 "count": len(people),
                                 "people": roster,
+                                "recent_work": list(titles or [])[:RECENT_TITLES],
                             }
                         ),
                     },
@@ -1640,7 +1752,9 @@ def ask_caption(people: list[dict[str, str]], repo: str = "") -> str:
     if not isinstance(payload, dict):
         return ""
     line = str(payload.get("caption") or "").strip()
-    if not caption_is_specific(line, people, repo):
+    if not caption_is_specific(line, people, repo, titles) or quotes_unknown_title(
+        line, titles
+    ):
         print("caption skipped: generic or unsafe", file=sys.stderr)
         return ""
     print(f"caption: {line}", file=sys.stderr)
@@ -1670,8 +1784,9 @@ def main() -> int:
     check = os.environ.get("CHECK", "").strip().lower() in {"1", "true", "yes"}
     if not repo:
         raise SystemExit("GITHUB_REPOSITORY is required (owner/name)")
+    recent: list[str] = []
     people = list_people(
-        repo, token, limit, exclude=os.environ.get("EXCLUDE", "")
+        repo, token, limit, exclude=os.environ.get("EXCLUDE", ""), recent=recent
     )
     layout = fit_layout(wanted_layout, len(people))
     faces_dir = root / os.environ.get("FACES_PATH", ".github/faces")
@@ -1706,7 +1821,7 @@ def main() -> int:
         size=size,
         format=fmt,
         faces_href=faces_href,
-        caption=resolve_caption(people, repo, readme_text),
+        caption=resolve_caption(people, repo, readme_text, recent),
     )
     updated = apply_readme(readme_text, block)
     same_readme = updated == readme.read_text(encoding="utf-8")

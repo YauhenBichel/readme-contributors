@@ -320,7 +320,9 @@ This is the model path. Zero-config leaves the wall with no caption.
 
 **What.** The wall is still the people the contributors API lists. The
 model writes one italic line that names this repository or those
-people.
+people. It also gets the titles of the last five merged pull requests
+by people (bots left out), from the pull request pages the Action
+already reads, so the line can say what the team shipped.
 
 **Why.** A headcount is not a story. A caption that says who showed
 up is.
@@ -346,8 +348,10 @@ Pin that SHA until the next release. `@v1.7.0` can call a model but
 only sees a headcount. Stock “dedicated individuals” lines are
 dropped, and so is a line that names a login or full name that is not
 on the wall. A missing key, a 429 or a dropped line writes a short
-stdlib headcount instead, such as *12 people on readme-contributors.*
-It is not retried.
+stdlib headcount instead, such as *12 people on readme-contributors;
+latest work: caption.* (the first specific word of the newest merged
+title). A line that quotes work that is not one of those titles is
+dropped too. It is not retried.
 
 ### Other providers
 

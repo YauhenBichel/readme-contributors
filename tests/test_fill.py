@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 import importlib.util
 import tempfile
@@ -908,6 +909,129 @@ class FillTest(unittest.TestCase):
             ],
         )
 
+    def test_list_people_collects_recent_merged_titles_from_same_pages(self) -> None:
+        calls: list[str] = []
+
+        def fake_get(url: str, _token: str) -> object:
+            calls.append(url)
+            if "/contributors" in url:
+                return [{"login": "alice", "type": "User"}]
+            if url.endswith("/users/alice"):
+                return {"name": "Alice Moss", "type": "User"}
+            if "/pulls?" in url:
+                return [
+                    {
+                        "merged_at": "2026-12-01T10:00:00Z",
+                        "title": "feat: Wave   layout",
+                        "user": {"login": "alice", "type": "User"},
+                    },
+                    {
+                        "merged_at": None,
+                        "title": "Closed without merge",
+                        "user": {"login": "alice", "type": "User"},
+                    },
+                    {
+                        "merged_at": "2026-12-09T10:00:00Z",
+                        "title": "chore(deps): bump actions",
+                        "user": {"login": "dependabot[bot]", "type": "Bot"},
+                    },
+                    {
+                        "merged_at": "2026-12-05T10:00:00Z",
+                        "title": "fix(caption): Fallback line",
+                        "user": {"login": "alice", "type": "User"},
+                    },
+                ]
+            raise AssertionError(url)
+
+        self.mod._get = fake_get  # type: ignore[method-assign]
+        recent: list[str] = []
+        env = {"GITHUB_ACTOR": "", "GITHUB_EVENT_PATH": ""}
+        with mock.patch.dict("os.environ", env, clear=False):
+            people = self.mod.list_people("acme/demo", "token", limit=48, recent=recent)
+        self.assertEqual(people, [{"login": "alice", "name": "Alice Moss"}])
+        self.assertEqual(recent, ["Fallback line", "Wave layout"])
+        self.assertEqual(sum("/pulls?" in url for url in calls), 1)
+        self.assertFalse(any("check-runs" in url for url in calls))
+
+    def test_merged_pr_titles_are_capped_and_safe(self) -> None:
+        rows = [
+            {
+                "merged_at": f"2026-12-{day:02d}T00:00:00Z",
+                "title": f"Item {day}",
+                "user": {"login": "alice", "type": "User"},
+            }
+            for day in range(1, 10)
+        ]
+        rows.append(
+            {
+                "merged_at": "2026-12-20T00:00:00Z",
+                "title": "nsfw thing",
+                "user": {"login": "alice", "type": "User"},
+            }
+        )
+        titles = self.mod.merged_pr_titles(rows)
+        self.assertEqual(titles, ["Item 9", "Item 8", "Item 7", "Item 6", "Item 5"])
+        self.assertEqual(self.mod.merged_pr_titles("not a list"), [])
+        self.assertEqual(self.mod.title_hint("Add the wave layout"), "wave")
+        self.assertEqual(self.mod.title_hint("fix ci"), "")
+
+    def test_caption_gets_recent_work_and_never_invents_it(self) -> None:
+        people = [
+            {"login": "alice", "name": "Alice Moss"},
+            {"login": "bob", "name": "bob"},
+        ]
+        repo = "acme/demo"
+        titles = ["Caption fallback line", "Wave layout"]
+        seen: list[dict] = []
+
+        def reply(line: str):
+            def fake(_url, _key, payload):
+                seen.append(payload)
+                body = json.dumps({"caption": line})
+                return {"choices": [{"message": {"content": body}}]}
+
+            return fake
+
+        keyed = {"CAPTION": "auto", "MODEL_API_KEY": "sk-test", "MODEL": "gpt-4o-mini"}
+        with mock.patch.dict("os.environ", keyed, clear=False):
+            good = "Alice Moss shipped the Caption Fallback for demo."
+            with mock.patch.object(self.mod, "_post_json", reply(good)):
+                self.assertEqual(
+                    self.mod.resolve_caption(people, repo, "", titles), good
+                )
+            sent = json.loads(seen[0]["messages"][1]["content"])
+            self.assertEqual(sent["recent_work"], titles)
+            self.assertIn("recent_work", seen[0]["messages"][0]["content"])
+            fallback = "2 people on demo; latest work: caption."
+            misses = [
+                'Alice Moss shipped "Dark mode" for demo.',
+                "The contributors wall showcases 2 dedicated individuals.",
+                "Jane Doe shipped the wave layout for demo.",
+            ]
+            for line in misses:
+                with mock.patch.object(self.mod, "_post_json", reply(line)):
+                    self.assertEqual(
+                        self.mod.resolve_caption(people, repo, "", titles), fallback
+                    )
+            quoted = 'Alice Moss shipped "Wave layout" for demo.'
+            with mock.patch.object(self.mod, "_post_json", reply(quoted)):
+                self.assertEqual(
+                    self.mod.resolve_caption(people, repo, "", titles), quoted
+                )
+        no_key = {"CAPTION": "auto", "MODEL_API_KEY": "", "MODEL": "", "GITHUB_TOKEN": ""}
+        with mock.patch.dict("os.environ", no_key, clear=False):
+            self.assertEqual(
+                self.mod.resolve_caption(people, repo, "", titles),
+                "2 people on demo; latest work: caption.",
+            )
+            self.assertEqual(
+                self.mod.resolve_caption(people, repo, "", ["fix ci"]),
+                "2 people on demo.",
+            )
+            self.assertEqual(
+                self.mod.resolve_caption(people, repo), "2 people on demo."
+            )
+
     def test_private_repo_without_pull_permission_keeps_commit_authors(self) -> None:
         from io import StringIO
         from urllib.error import HTTPError
@@ -1016,7 +1140,7 @@ class FillTest(unittest.TestCase):
         """Actions ignores GITHUB_REPOSITORY in a composite env block."""
         seen: list[str] = []
 
-        def people(repo: str, _token: str, limit: int = 48, exclude: str = ""):
+        def people(repo: str, _token: str, limit: int = 48, exclude: str = "", recent=None):
             seen.append(repo)
             return []
 
@@ -1062,7 +1186,7 @@ class FillTest(unittest.TestCase):
             }
             old = {key: __import__("os").environ.get(key) for key in env}
 
-            def people(_repo: str, _token: str, limit: int = 48, exclude: str = ""):
+            def people(_repo: str, _token: str, limit: int = 48, exclude: str = "", recent=None):
                 return [{"login": "alice", "name": "Alice"}]
 
             self.mod.list_people = people  # type: ignore[method-assign]
