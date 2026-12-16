@@ -107,6 +107,7 @@ other repositories get.
   <a href="https://github.com/yushuosun" title="Yushuo Sun" aria-label="Yushuo Sun"><img src="./docs/faces/yushuosun.svg" width="72" height="82" alt="Yushuo Sun" /></a>
   <a href="https://github.com/be-student" title="송은우" aria-label="송은우"><img src="./docs/faces/be-student.svg" width="80" height="91" alt="송은우" /></a>
 </p>
+<p align="center"><em>10 people on py-harness.</em></p>
 <!-- demo: live -end -->
 
 Examples for every layout live on the
