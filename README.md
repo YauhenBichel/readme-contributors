@@ -343,8 +343,10 @@ Live on this README:
 
 Pin that SHA until the next release. `@v1.7.0` can call a model but
 only sees a headcount. Stock “dedicated individuals” lines are
-dropped. A missing key or a 429 leaves no caption — it is not
-retried.
+dropped, and so is a line that names a login or full name that is not
+on the wall. A missing key, a 429 or a dropped line writes a short
+stdlib headcount instead, such as *12 people on readme-contributors.*
+It is not retried.
 
 ### Other providers
 
@@ -360,7 +362,7 @@ provider's key. Each example below is the OpenAI one with three lines changed.
 
 Model names were checked against each provider's docs in November 2026, not with a
 live call. Providers retire models, so if one stops answering, pick a current cheap
-chat model from that provider's list. A failed call still leaves no caption. For
+chat model from that provider's list. A failed call still writes the stdlib headcount line. For
 Anthropic, the Action leaves out `temperature`, because the endpoint rejects values
 below 1 for current Claude models.
 
@@ -431,7 +433,7 @@ No token, no GPU, no extra packages. `fill.py` is stdlib only.
 | `overlap` | `0.64` | Facepile step as a fraction of `avatar-size`. `1` sits faces side by side. Pages SVG only |
 | `max` | `100` | Cap after bots are omitted. `0` means 500. Contributor and closed-PR lists are paged up to the cap |
 | `exclude` | empty | Comma-separated logins to omit (case-insensitive, after bots) |
-| `caption` | empty | `auto` writes one sentence that names the repo or people when a model key is set. A still-valid line is reused when the people list is unchanged |
+| `caption` | empty | `auto` writes one sentence that names the repo or people when a model key is set. A still-valid line is reused when the people list is unchanged. No key, a failed call or a line naming someone not on the wall writes `N people on <repo>.` instead |
 | `model` | empty | Optional OpenAI-compatible chat model for `caption: auto` |
 | `model-api-key` | empty | Optional OpenAI-compatible key |
 | `model-base-url` | empty | Optional OpenAI-compatible API root |

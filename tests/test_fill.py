@@ -712,6 +712,98 @@ class FillTest(unittest.TestCase):
             )
             self.assertEqual(len(seen), 2)
 
+    def test_caption_drops_people_not_on_the_wall(self) -> None:
+        people = [
+            {"login": "alice", "name": "Alice Moss"},
+            {"login": "bob", "name": "bob"},
+        ]
+        repo = "acme/demo"
+        invents = self.mod.invents_people
+        self.assertTrue(invents("Thanks @carol for demo.", people, repo))
+        self.assertTrue(invents("See github.com/carol on demo.", people, repo))
+        self.assertTrue(invents("Jane Doe and bob ship demo.", people, repo))
+        self.assertFalse(invents("Alice Moss and @bob ship demo.", people, repo))
+        self.assertFalse(invents("@acme keeps demo going with @alice.", people, repo))
+        self.assertFalse(invents("Two people keep demo tidy.", people, repo))
+        self.assertFalse(
+            self.mod.caption_is_specific("Jane Doe keeps demo tidy.", people, repo)
+        )
+        self.assertTrue(
+            self.mod.caption_is_specific("Alice Moss keeps demo tidy.", people, repo)
+        )
+
+    def test_fallback_caption_is_a_short_headcount(self) -> None:
+        three = [{"login": "a"}, {"login": "b"}, {"login": "c"}]
+        self.assertEqual(
+            self.mod.fallback_caption(three, "acme/demo"), "3 people on demo."
+        )
+        self.assertEqual(
+            self.mod.fallback_caption(three[:1], "acme/demo"), "1 person on demo."
+        )
+        self.assertEqual(
+            self.mod.fallback_caption(three[:1], ""), "1 person on this wall."
+        )
+        self.assertEqual(self.mod.fallback_caption([], "acme/demo"), "")
+
+    def test_caption_auto_falls_back_when_the_model_misses(self) -> None:
+        people = [
+            {"login": "alice", "name": "Alice Moss"},
+            {"login": "bob", "name": "bob"},
+        ]
+        repo = "acme/demo"
+        fallback = "2 people on demo."
+
+        def reply(line: str):
+            body = '{"caption": "%s"}' % line
+            return lambda *_a, **_k: {"choices": [{"message": {"content": body}}]}
+
+        def down(*_a, **_k):
+            raise OSError("down")
+
+        def never(*_a, **_k):
+            raise AssertionError("model should not be called")
+
+        no_key = {"CAPTION": "auto", "MODEL_API_KEY": "", "MODEL": "", "GITHUB_TOKEN": ""}
+        with mock.patch.dict("os.environ", no_key, clear=False):
+            with mock.patch.object(self.mod, "_post_json", never):
+                self.assertEqual(self.mod.resolve_caption(people, repo), fallback)
+        keyed = {"CAPTION": "auto", "MODEL_API_KEY": "sk-test", "MODEL": "gpt-4o-mini"}
+        misses = [
+            down,
+            reply("Jane Doe and Alice Moss keep demo tidy."),
+            reply("Thanks @carol for demo."),
+            reply("The contributors wall showcases 2 dedicated individuals."),
+            reply(""),
+            lambda *_a, **_k: {"choices": []},
+        ]
+        with mock.patch.dict("os.environ", keyed, clear=False):
+            for miss in misses:
+                with mock.patch.object(self.mod, "_post_json", miss):
+                    self.assertEqual(self.mod.resolve_caption(people, repo), fallback)
+            with mock.patch.object(
+                self.mod, "_post_json", reply("Alice Moss and bob keep demo tidy.")
+            ):
+                self.assertEqual(
+                    self.mod.resolve_caption(people, repo),
+                    "Alice Moss and bob keep demo tidy.",
+                )
+            with mock.patch.object(self.mod, "_post_json", never):
+                self.assertEqual(self.mod.resolve_caption([], repo), "")
+            wall =self.mod.render_wall(
+                people, format="html", caption="Jane Doe keeps demo tidy."
+            )
+            text = f"{self.mod.DEFAULT_START}\n{wall}{self.mod.DEFAULT_END}\n"
+            with mock.patch.object(self.mod, "_post_json", down):
+                self.assertEqual(
+                    self.mod.resolve_caption(people, repo, text), fallback
+                )
+        pinned = {"CAPTION": "Hand written.", "MODEL_API_KEY": "sk-test"}
+        with mock.patch.dict("os.environ", pinned, clear=False):
+            with mock.patch.object(self.mod, "_post_json", never):
+                self.assertEqual(
+                    self.mod.resolve_caption(people, repo), "Hand written."
+                )
+
     def test_trigger_actor_is_added_when_api_lags(self) -> None:
         api = [{"login": "alice", "name": "Alice"}]
         extras = self.mod.trigger_people(actor="bob")
