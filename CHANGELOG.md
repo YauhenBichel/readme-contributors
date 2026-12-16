@@ -6,6 +6,14 @@ Notable changes to this Action. Releases are listed in
 
 ## Unreleased
 
+### Added
+
+- `caption: auto` can name recent work (#64). The model gets the titles of the
+  last five merged pull requests by people, taken from the pull request pages
+  the Action already reads (no new API calls). A line that quotes a title that
+  is not one of them is dropped. Without a key, the stdlib line adds the first
+  specific word of the newest title: `12 people on demo; latest work: caption.`
+
 ### Fixed
 
 - `caption: auto` is predictable when the model misses (#66). A caption that
