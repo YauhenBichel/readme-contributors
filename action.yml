@@ -57,7 +57,8 @@ inputs:
   caption:
     description: >
       Optional line under the wall. Empty (default) writes none. auto
-      writes one sentence that names the repository or people when a
+      writes one sentence that names the repository or people, and may
+      mention one of the last five merged pull request titles, when a
       model key is set. A still-valid line is reused (no second call)
       when the people list is unchanged. Generic filler and lines that
       name someone not on the wall are dropped. With no key, a failed
