@@ -408,7 +408,14 @@ class FillTest(unittest.TestCase):
         text = (ROOT / ".github" / "workflows" / "wall.yml").read_text(encoding="utf-8")
         # Asked of the API: a scheduled run's payload has no repository, so
         # github.event.repository.default_branch is empty on every cron run.
-        self.assertIn('gh api "repos/$GITHUB_REPOSITORY" -q .default_branch', text)
+        self.assertIn('/repos/{os.environ[\'GITHUB_REPOSITORY\']}', text)
+        self.assertIn('json.load(resp)["default_branch"]', text)
+        # Self-hosted runner images may lack the gh CLI; the job must not need it.
+        commands = "\n".join(l for l in text.splitlines() if not l.lstrip().startswith("#"))
+        self.assertNotIn("gh api", commands)
+        # The runner is the caller's choice, hosted by default.
+        self.assertIn("runs-on: ${{ inputs.runs-on }}", text)
+        self.assertIn("default: ubuntu-latest", text)
         self.assertNotIn("github.event.repository.default_branch", text)
         self.assertIn('git push origin "HEAD:$BRANCH"', text)
         # A wall drawn on a pull request branch lands stale; never draw it there.

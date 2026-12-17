@@ -301,6 +301,8 @@ store it as `CONTRIBUTORS_DEPLOY_KEY`, and let deploy keys bypass the ruleset.
 If your repository is not under `YauhenBichel`, `secrets: inherit` will not reach
 the wall — GitHub only passes inherited secrets within one organisation — so pass
 the key by name: `secrets: { CONTRIBUTORS_DEPLOY_KEY: ${{ secrets.CONTRIBUTORS_DEPLOY_KEY }} }`.
+The wall runs on `ubuntu-latest`. To use your own runners instead, pass
+`with: { runs-on: <label> }`; the job needs only bash, git, python3 and ssh.
 Do not run the wall on `pull_request`: a wall drawn on a pull request branch is
 stale by the time it merges if anything else merged first.
 The Action only writes files in the workspace. Your workflow decides

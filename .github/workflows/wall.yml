@@ -91,6 +91,11 @@ on:
         required: false
         type: string
         default: ""
+      runs-on:
+        description: Runner label for the job. A private caller whose hosted minutes are blocked can pass its self-hosted runner set; it needs bash, git, python3 and ssh
+        required: false
+        type: string
+        default: ubuntu-latest
     secrets:
       OPENAI_API_KEY:
         description: Key for `model`. Omit to use the stdlib caption
@@ -121,18 +126,30 @@ jobs:
     concurrency:
       group: contributors-wall-${{ github.repository }}
       cancel-in-progress: true
-    runs-on: ubuntu-latest
+    runs-on: ${{ inputs.runs-on }}
     timeout-minutes: 10
     steps:
       # Asked of the API rather than read from github.event.repository, which a
       # scheduled run's payload does not carry: the expression is empty on every
       # cron run. Asked at all, rather than taking the triggering ref, so a
       # manual run started from a side branch still repairs the default branch.
+      # Python's standard library rather than the gh CLI, which a self-hosted
+      # runner image (see the runs-on input) may not carry.
       - name: Find the default branch
         id: target
         env:
           GH_TOKEN: ${{ github.token }}
-        run: echo "branch=$(gh api "repos/$GITHUB_REPOSITORY" -q .default_branch)" >> "$GITHUB_OUTPUT"
+        run: |
+          python3 - >> "$GITHUB_OUTPUT" <<'PY'
+          import json, os, urllib.request
+          url = f"{os.environ['GITHUB_API_URL']}/repos/{os.environ['GITHUB_REPOSITORY']}"
+          req = urllib.request.Request(url, headers={
+              "Authorization": f"Bearer {os.environ['GH_TOKEN']}",
+              "Accept": "application/vnd.github+json",
+          })
+          with urllib.request.urlopen(req, timeout=30) as resp:
+              print("branch=" + json.load(resp)["default_branch"])
+          PY
 
       # An empty ssh-key makes checkout use the workflow token, so a caller
       # without the deploy key gets exactly the old behaviour.
