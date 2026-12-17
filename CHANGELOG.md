@@ -8,6 +8,10 @@ Notable changes to this Action. Releases are listed in
 
 ### Added
 
+- The reusable wall takes a `runs-on` input (default `ubuntu-latest`), so a
+  caller can run it on its own runners. The default-branch lookup now uses
+  Python's standard library instead of the gh CLI, which those runner images
+  may not carry.
 - `caption: auto` can name recent work (#64). The model gets the titles of the
   last five merged pull requests by people, taken from the pull request pages
   the Action already reads (no new API calls). A line that quotes a title that
